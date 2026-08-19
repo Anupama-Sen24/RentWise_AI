@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
@@ -27,6 +29,63 @@ from backend.services.location_service import (
 
 
 # ============================================================
+# LIFESPAN
+# ============================================================
+
+@asynccontextmanager
+async def lifespan(
+    app: FastAPI,
+):
+    """
+    FastAPI startup/shutdown lifecycle.
+
+    Database and dataset initialization happen here,
+    not while importing backend.main.
+    """
+
+    print(
+        "[RentWise] Starting backend..."
+    )
+
+    try:
+
+        print(
+            "[RentWise] Initializing database..."
+        )
+
+        init_db()
+
+        print(
+            "[RentWise] Importing/checking rental data..."
+        )
+
+        import_dataset_if_needed()
+
+        print(
+            "[RentWise] Backend initialization complete."
+        )
+
+    except Exception as exc:
+
+        print(
+            "[RentWise] Startup initialization error:"
+        )
+
+        print(
+            repr(exc)
+        )
+
+        # Do not silently hide startup errors.
+        raise
+
+    yield
+
+    print(
+        "[RentWise] Backend shutting down."
+    )
+
+
+# ============================================================
 # FASTAPI APP
 # ============================================================
 
@@ -35,9 +94,10 @@ app = FastAPI(
     description=(
         "AI-powered rental property decision "
         "assistant with recommendations, "
-        "market analytics, ML and location intelligence."
+        "market analytics and ML."
     ),
-    version="7.0.0",
+    version="7.1.0",
+    lifespan=lifespan,
 )
 
 
@@ -80,30 +140,6 @@ app.include_router(
 
 
 # ============================================================
-# STARTUP
-# ============================================================
-
-@app.on_event("startup")
-def startup_event():
-
-    print(
-        "[RentWise] Initializing database..."
-    )
-
-    init_db()
-
-    print(
-        "[RentWise] Checking rental dataset..."
-    )
-
-    import_dataset_if_needed()
-
-    print(
-        "[RentWise] Backend startup complete."
-    )
-
-
-# ============================================================
 # ROOT
 # ============================================================
 
@@ -121,7 +157,7 @@ def root():
             "/health",
 
         "version":
-            "7.0.0",
+            "7.1.0",
     }
 
 
@@ -136,14 +172,14 @@ def health():
         "status":
             "healthy",
 
-        "database":
-            "sqlite",
-
         "service":
             "rentwise-api",
 
+        "database":
+            "sqlite",
+
         "version":
-            "7.0.0",
+            "7.1.0",
     }
 
 
@@ -175,7 +211,7 @@ def location_search(
                 [],
         }
 
-    limit = max(
+    safe_limit = max(
         1,
         min(
             int(limit),
@@ -186,7 +222,7 @@ def location_search(
     results = search_location(
         db=db,
         query=query,
-        limit=limit,
+        limit=safe_limit,
     )
 
     return {
