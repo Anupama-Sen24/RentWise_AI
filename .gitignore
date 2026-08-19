@@ -1,0 +1,16 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+.env
+.env.*
+.streamlit/secrets.toml
+
+data/rentwise.db
+data/ml_models/
+
+.idea/
+.vscode/
+
+*.log
