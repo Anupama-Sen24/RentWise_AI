@@ -1,11 +1,11 @@
-streamlit
 fastapi
 uvicorn
+sqlalchemy
 pandas
 numpy
 scikit-learn
-sqlalchemy
-pydantic
-requests
 joblib
+pydantic
 python-multipart
+requests
+streamlit

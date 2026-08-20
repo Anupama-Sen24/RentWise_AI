@@ -1,21 +1,15 @@
-from fastapi import (
-    Depends,
-    FastAPI,
-)
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 
 from backend.database.database import (
     get_db,
     init_db,
-)
-
-from backend.services.data_loader import (
-    import_dataset_if_needed,
-)
-
-from backend.services.location_service import (
-    search_location,
 )
 
 from backend.routes import (
@@ -26,19 +20,141 @@ from backend.routes import (
     recommendations,
 )
 
+from backend.services.data_loader import (
+    import_dataset_if_needed,
+)
+
+from backend.services.location_service import (
+    search_location,
+)
+
 
 # ============================================================
-# DATABASE INITIALIZATION
+# BACKGROUND DATA INITIALIZATION
 # ============================================================
 
-init_db()
+async def initialize_backend_data():
+    """
+    Heavy database/dataset initialization runs in a
+    background thread so FastAPI can become ready first.
+    """
+
+    try:
+
+        print(
+            "[RentWise] Background initialization started..."
+        )
+
+        # Heavy functions run outside the event loop
+        await asyncio.to_thread(
+            init_db
+        )
+
+        print(
+            "[RentWise] Database initialized."
+        )
+
+        await asyncio.to_thread(
+            import_dataset_if_needed
+        )
+
+        print(
+            "[RentWise] Dataset initialization complete."
+        )
+
+    except Exception as exc:
+
+        print(
+            "[RentWise] Background initialization failed:"
+        )
+
+        print(
+            repr(exc)
+        )
 
 
 # ============================================================
-# IMPORT RENTAL DATA
+# LIFESPAN
 # ============================================================
 
-import_dataset_if_needed()
+@asynccontextmanager
+async def lifespan(
+    app: FastAPI,
+):
+    """
+    FastAPI startup/shutdown lifecycle.
+
+    Only lightweight DB table creation happens before the
+    application becomes ready.
+
+    Heavy CSV/database import runs in the background.
+    """
+
+    print(
+        "[RentWise] Starting FastAPI..."
+    )
+
+    # --------------------------------------------------------
+    # Lightweight DB initialization
+    # --------------------------------------------------------
+
+    try:
+
+        init_db()
+
+        print(
+            "[RentWise] Database tables ready."
+        )
+
+    except Exception as exc:
+
+        print(
+            "[RentWise] Database initialization failed:"
+        )
+
+        print(
+            repr(exc)
+        )
+
+        raise
+
+    # --------------------------------------------------------
+    # Start heavy data initialization in background
+    # --------------------------------------------------------
+
+    background_task = asyncio.create_task(
+        initialize_backend_data()
+    )
+
+    print(
+        "[RentWise] FastAPI is ready."
+    )
+
+    # --------------------------------------------------------
+    # Give control back to Uvicorn immediately
+    # --------------------------------------------------------
+
+    yield
+
+    # --------------------------------------------------------
+    # Shutdown
+    # --------------------------------------------------------
+
+    if not background_task.done():
+
+        background_task.cancel()
+
+        try:
+
+            await background_task
+
+        except asyncio.CancelledError:
+
+            pass
+
+    print(
+        "[RentWise] FastAPI shutdown complete."
+    )
 
 
 # ============================================================
@@ -50,9 +166,10 @@ app = FastAPI(
     description=(
         "AI-powered rental property decision "
         "assistant with recommendations, "
-        "market analytics, ML and location intelligence."
+        "market analytics and ML."
     ),
-    version="6.2.0",
+    version="7.2.0",
+    lifespan=lifespan,
 )
 
 
@@ -95,7 +212,7 @@ app.include_router(
 
 
 # ============================================================
-# ROOT
+# ROOT ENDPOINT
 # ============================================================
 
 @app.get("/")
@@ -108,13 +225,16 @@ def root():
         "docs":
             "/docs",
 
+        "health":
+            "/health",
+
         "version":
-            "6.2.0",
+            "7.2.0",
     }
 
 
 # ============================================================
-# HEALTH
+# HEALTH ENDPOINT
 # ============================================================
 
 @app.get("/health")
@@ -124,11 +244,14 @@ def health():
         "status":
             "healthy",
 
+        "service":
+            "rentwise-api",
+
         "database":
             "sqlite",
 
-        "service":
-            "rentwise-api",
+        "version":
+            "7.2.0",
     }
 
 
@@ -155,15 +278,18 @@ def location_search(
             "results": [],
         }
 
-    limit = max(
+    safe_limit = max(
         1,
-        min(limit, 100),
+        min(
+            int(limit),
+            100,
+        ),
     )
 
     results = search_location(
         db=db,
         query=query,
-        limit=limit,
+        limit=safe_limit,
     )
 
     return {

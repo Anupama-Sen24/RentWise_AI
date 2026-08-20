@@ -2,10 +2,6 @@ from __future__ import annotations
 
 import math
 import os
-import subprocess
-import sys
-import time
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -26,111 +22,101 @@ st.set_page_config(
 
 
 # ============================================================
-# CONFIG
+# API CONFIGURATION
 # ============================================================
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+def get_api_base_url() -> str:
+    """
+    Deployment priority:
 
-API_HOST = "127.0.0.1"
-API_PORT = 8000
+    1. Environment variable
+    2. Streamlit Secrets
+    3. Local FastAPI fallback
+    """
 
-API_BASE = (
-    f"http://{API_HOST}:{API_PORT}"
+    # --------------------------------------------------------
+    # Environment variable
+    # --------------------------------------------------------
+
+    env_url = os.getenv(
+        "API_BASE_URL",
+        "",
+    ).strip()
+
+    if env_url:
+
+        return env_url.rstrip("/")
+
+    # --------------------------------------------------------
+    # Streamlit Cloud Secrets
+    # --------------------------------------------------------
+
+    try:
+
+        secret_url = st.secrets.get(
+            "API_BASE_URL",
+            "",
+        )
+
+        if secret_url:
+
+            return str(
+                secret_url
+            ).strip().rstrip("/")
+
+    except Exception:
+        pass
+
+    # --------------------------------------------------------
+    # Local development
+    # --------------------------------------------------------
+
+    return (
+        "http://127.0.0.1:8000"
+    )
+
+
+API_BASE = get_api_base_url()
+
+
+# ============================================================
+# BACKEND HEALTH CHECK
+# ============================================================
+
+@st.cache_data(
+    ttl=10,
+    show_spinner=False,
 )
-
-
-# ============================================================
-# FASTAPI AUTO START
-# ============================================================
-
-@st.cache_resource
-def start_fastapi():
-
-    # --------------------------------------------------------
-    # Check existing API
-    # --------------------------------------------------------
+def check_backend() -> dict[str, Any]:
 
     try:
 
         response = requests.get(
             f"{API_BASE}/health",
-            timeout=2,
+            timeout=10,
         )
 
         if response.status_code == 200:
-            return True
+
+            return {
+                "ok": True,
+                "data": response.json(),
+            }
 
     except requests.RequestException:
         pass
 
-    # --------------------------------------------------------
-    # Start FastAPI
-    # --------------------------------------------------------
-
-    try:
-
-        subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "uvicorn",
-                "backend.main:app",
-                "--host",
-                API_HOST,
-                "--port",
-                str(API_PORT),
-            ],
-            cwd=str(PROJECT_ROOT),
-            stdout=None,
-            stderr=None,
-            creationflags=(
-                subprocess.CREATE_NEW_PROCESS_GROUP
-                if os.name == "nt"
-                else 0
-            ),
-        )
-
-    except Exception as exc:
-
-        st.error(
-            f"FastAPI could not be started.\n\n{exc}"
-        )
-
-        return False
-
-    # --------------------------------------------------------
-    # Wait for API
-    # --------------------------------------------------------
-
-    for _ in range(30):
-
-        time.sleep(0.5)
-
-        try:
-
-            response = requests.get(
-                f"{API_BASE}/health",
-                timeout=2,
-            )
-
-            if response.status_code == 200:
-                return True
-
-        except requests.RequestException:
-            continue
-
-    st.error(
-        """
-FastAPI started but did not become ready.
-
-Please check the terminal for the backend traceback.
-"""
-    )
-
-    return False
+    return {
+        "ok": False,
+        "data": None,
+    }
 
 
-fastapi_ok = start_fastapi()
+backend_status = check_backend()
+
+fastapi_ok = bool(
+    backend_status["ok"]
+)
 
 
 # ============================================================
@@ -158,18 +144,14 @@ def api_get(
     except requests.exceptions.ConnectionError:
 
         st.error(
-            "FastAPI backend is not reachable."
+            "❌ FastAPI backend is not reachable."
         )
-
-        return None
 
     except requests.exceptions.Timeout:
 
         st.error(
-            f"API request timed out: {endpoint}"
+            f"⏱️ API request timed out: {endpoint}"
         )
-
-        return None
 
     except requests.exceptions.HTTPError:
 
@@ -179,10 +161,8 @@ def api_get(
             detail = response.text
 
         st.error(
-            f"API error:\n{detail}"
+            f"FastAPI error:\n{detail}"
         )
-
-        return None
 
     except Exception as exc:
 
@@ -190,7 +170,7 @@ def api_get(
             f"Unexpected API error:\n{exc}"
         )
 
-        return None
+    return None
 
 
 # ============================================================
@@ -218,18 +198,14 @@ def api_post(
     except requests.exceptions.ConnectionError:
 
         st.error(
-            "FastAPI backend is not reachable."
+            "❌ FastAPI backend is not reachable."
         )
-
-        return None
 
     except requests.exceptions.Timeout:
 
         st.error(
-            f"API request timed out: {endpoint}"
+            f"⏱️ API request timed out: {endpoint}"
         )
-
-        return None
 
     except requests.exceptions.HTTPError:
 
@@ -239,10 +215,8 @@ def api_post(
             detail = response.text
 
         st.error(
-            f"API error:\n{detail}"
+            f"FastAPI error:\n{detail}"
         )
-
-        return None
 
     except Exception as exc:
 
@@ -250,7 +224,7 @@ def api_post(
             f"Unexpected API error:\n{exc}"
         )
 
-        return None
+    return None
 
 
 # ============================================================
@@ -275,13 +249,36 @@ def api_put(
 
         return response.json()
 
-    except requests.exceptions.RequestException as exc:
+    except requests.exceptions.ConnectionError:
 
         st.error(
-            f"API error:\n{exc}"
+            "❌ FastAPI backend is not reachable."
         )
 
-        return None
+    except requests.exceptions.Timeout:
+
+        st.error(
+            f"⏱️ API request timed out: {endpoint}"
+        )
+
+    except requests.exceptions.HTTPError:
+
+        try:
+            detail = response.json()
+        except Exception:
+            detail = response.text
+
+        st.error(
+            f"FastAPI error:\n{detail}"
+        )
+
+    except Exception as exc:
+
+        st.error(
+            f"Unexpected API error:\n{exc}"
+        )
+
+    return None
 
 
 # ============================================================
@@ -304,28 +301,55 @@ def api_delete(
 
         return response.json()
 
-    except requests.exceptions.RequestException as exc:
+    except requests.exceptions.ConnectionError:
 
         st.error(
-            f"API error:\n{exc}"
+            "❌ FastAPI backend is not reachable."
         )
 
-        return None
+    except requests.exceptions.Timeout:
+
+        st.error(
+            f"⏱️ API request timed out: {endpoint}"
+        )
+
+    except requests.exceptions.HTTPError:
+
+        try:
+            detail = response.json()
+        except Exception:
+            detail = response.text
+
+        st.error(
+            f"FastAPI error:\n{detail}"
+        )
+
+    except Exception as exc:
+
+        st.error(
+            f"Unexpected API error:\n{exc}"
+        )
+
+    return None
 
 
 # ============================================================
 # HELPERS
 # ============================================================
 
-def money(value: Any) -> str:
+def money(
+    value: Any,
+) -> str:
 
     try:
+
         return f"₹{float(value):,.0f}"
 
     except (
         TypeError,
         ValueError,
     ):
+
         return "₹0"
 
 
@@ -335,12 +359,14 @@ def number(
 ) -> float:
 
     try:
+
         return float(value)
 
     except (
         TypeError,
         ValueError,
     ):
+
         return default
 
 
@@ -349,6 +375,7 @@ def city_from_location(
 ) -> str:
 
     if not location:
+
         return "Unknown"
 
     parts = [
@@ -360,6 +387,7 @@ def city_from_location(
     ]
 
     if not parts:
+
         return "Unknown"
 
     return parts[-1]
@@ -373,18 +401,26 @@ def normalize_properties(
         data,
         list,
     ):
-        return data
+
+        return [
+            item
+            for item in data
+            if isinstance(
+                item,
+                dict,
+            )
+        ]
 
     if isinstance(
         data,
         dict,
     ):
 
-        for key in [
+        for key in (
             "properties",
             "results",
             "items",
-        ]:
+        ):
 
             value = data.get(
                 key
@@ -394,13 +430,21 @@ def normalize_properties(
                 value,
                 list,
             ):
-                return value
+
+                return [
+                    item
+                    for item in value
+                    if isinstance(
+                        item,
+                        dict,
+                    )
+                ]
 
     return []
 
 
 # ============================================================
-# LOAD INITIAL PROPERTIES
+# LOAD PROPERTIES
 # ============================================================
 
 @st.cache_data(
@@ -413,80 +457,77 @@ def load_properties(
     city: str | None = None,
 ):
 
-    params = {
-        "limit": limit,
-        "offset": offset,
+    params: dict[str, Any] = {
+        "limit": int(limit),
+        "offset": int(offset),
     }
 
     if city:
+
         params["city"] = city
 
-    response = api_get(
+    data = api_get(
         "/properties",
         params=params,
         timeout=30,
     )
 
     return normalize_properties(
-        response
+        data
     )
 
 
 # ============================================================
-# LOAD ALL RENTAL CITIES
+# LOAD ALL CITIES
 # ============================================================
 
 @st.cache_data(
-    ttl=30,
+    ttl=60,
     show_spinner=False,
 )
-def load_city_list():
-
-    cities = []
+def load_city_list() -> list[str]:
 
     response = api_get(
         "/properties/cities",
         timeout=30,
     )
 
+    cities: list[str] = []
+
     if isinstance(
         response,
         dict,
     ):
 
-        api_cities = response.get(
+        values = response.get(
             "cities",
             [],
         )
 
         if isinstance(
-            api_cities,
+            values,
             list,
         ):
 
-            cities.extend(
-                api_cities
-            )
+            cities = [
+                str(city).strip()
+                for city in values
+                if str(city).strip()
+            ]
 
     # --------------------------------------------------------
-    # Fallback from initial records
+    # Fallback
     # --------------------------------------------------------
 
     if not cities:
 
-        initial_properties = (
+        fallback_properties = (
             load_properties(
                 limit=500
             )
         )
 
-        for prop in initial_properties:
-
-            if not isinstance(
-                prop,
-                dict,
-            ):
-                continue
+        for prop in fallback_properties:
 
             city = prop.get(
                 "city"
@@ -503,22 +544,18 @@ def load_city_list():
             if city and city != "Unknown":
 
                 cities.append(
-                    city
+                    str(city).strip()
                 )
 
     return sorted(
-        {
-            str(city).strip()
-            for city in cities
-            if str(city).strip()
-        },
+        set(cities),
         key=lambda value:
             value.lower(),
     )
 
 
 # ============================================================
-# LOAD CITY-SPECIFIC PROPERTIES
+# LOAD CITY PROPERTIES
 # ============================================================
 
 @st.cache_data(
@@ -531,16 +568,17 @@ def load_city_properties(
 ):
 
     if not city:
+
         return []
 
-    response = api_get(
+    data = api_get(
         "/properties",
         params={
             "city":
                 city,
 
             "limit":
-                limit,
+                int(limit),
 
             "offset":
                 0,
@@ -549,12 +587,12 @@ def load_city_properties(
     )
 
     return normalize_properties(
-        response
+        data
     )
 
 
 # ============================================================
-# LOCATION MASTER SEARCH
+# SEARCH LOCATIONS
 # ============================================================
 
 @st.cache_data(
@@ -570,6 +608,7 @@ def search_locations(
     ).strip()
 
     if not query:
+
         return []
 
     response = api_get(
@@ -598,103 +637,10 @@ def search_locations(
             results,
             list,
         ):
+
             return results
 
     return []
-
-
-# ============================================================
-# PROPERTY SELECTOR BY CITY
-# ============================================================
-
-def city_property_selector(
-    section_key: str,
-):
-
-    cities = load_city_list()
-
-    if not cities:
-
-        st.warning(
-            "No rental cities are available."
-        )
-
-        return None, []
-
-    # --------------------------------------------------------
-    # CITY SEARCH
-    # --------------------------------------------------------
-
-    search_text = st.text_input(
-        "🔎 Search City",
-        placeholder=(
-            "Durgapur, Asansol, Kolkata..."
-        ),
-        key=(
-            f"{section_key}_city_search"
-        ),
-    )
-
-    filtered_cities = cities
-
-    if search_text.strip():
-
-        filtered_cities = [
-            city
-            for city in cities
-            if search_text
-            .strip()
-            .lower()
-            in city.lower()
-        ]
-
-    if not filtered_cities:
-
-        st.warning(
-            "No matching rental city found."
-        )
-
-        return None, []
-
-    # --------------------------------------------------------
-    # CITY SELECT
-    # --------------------------------------------------------
-
-    selected_city = st.selectbox(
-        "📍 Select City",
-        filtered_cities,
-        key=(
-            f"{section_key}_city"
-        ),
-    )
-
-    # --------------------------------------------------------
-    # CITY PROPERTIES
-    # --------------------------------------------------------
-
-    city_properties = (
-        load_city_properties(
-            selected_city,
-            limit=1000,
-        )
-    )
-
-    if not city_properties:
-
-        st.info(
-            f"No rental properties found "
-            f"in {selected_city}."
-        )
-
-        return (
-            selected_city,
-            [],
-        )
-
-    return (
-        selected_city,
-        city_properties,
-    )
 
 
 # ============================================================
@@ -712,6 +658,7 @@ def load_market_analytics(
     params = {}
 
     if city:
+
         params["city"] = city
 
     return api_get(
@@ -726,19 +673,131 @@ def load_market_analytics(
 
 
 # ============================================================
+# CITY SEARCH + PROPERTY SELECTION
+# ============================================================
+
+def city_property_selector(
+    section_key: str,
+):
+
+    cities = load_city_list()
+
+    if not cities:
+
+        st.warning(
+            "No rental cities available."
+        )
+
+        return None, []
+
+    # --------------------------------------------------------
+    # Search city
+    # --------------------------------------------------------
+
+    search_text = st.text_input(
+        "🔎 Search City",
+        placeholder=(
+            "Durgapur, Asansol, Kolkata..."
+        ),
+        key=(
+            f"{section_key}_search"
+        ),
+    )
+
+    if search_text.strip():
+
+        filtered_cities = [
+            city
+            for city in cities
+            if search_text.strip().lower()
+            in city.lower()
+        ]
+
+    else:
+
+        filtered_cities = cities
+
+    if not filtered_cities:
+
+        st.warning(
+            "No matching city found."
+        )
+
+        return None, []
+
+    # --------------------------------------------------------
+    # Select city
+    # --------------------------------------------------------
+
+    selected_city = st.selectbox(
+        "📍 Select City",
+        filtered_cities,
+        key=(
+            f"{section_key}_city"
+        ),
+    )
+
+    # --------------------------------------------------------
+    # Load city properties
+    # --------------------------------------------------------
+
+    city_properties = (
+        load_city_properties(
+            selected_city,
+            limit=1000,
+        )
+    )
+
+    if not city_properties:
+
+        st.info(
+            f"No rental properties found in "
+            f"{selected_city}."
+        )
+
+        return (
+            selected_city,
+            [],
+        )
+
+    return (
+        selected_city,
+        city_properties,
+    )
+
+
+# ============================================================
+# BACKEND STATUS
+# ============================================================
+
+if not fastapi_ok:
+
+    st.error(
+        """
+### ❌ FastAPI backend is not reachable
+
+For local development:
+
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+
+For Streamlit Cloud:
+
+Set API_BASE_URL in Streamlit Secrets to your
+deployed Render FastAPI URL.
+"""
+    )
+
+    st.stop()
+
+
+# ============================================================
 # INITIAL PROPERTIES
 # ============================================================
 
-if fastapi_ok:
-
-    properties = load_properties(
-        limit=150,
-        offset=0,
-    )
-
-else:
-
-    properties = []
+properties = load_properties(
+    limit=150,
+    offset=0,
+)
 
 
 # ============================================================
@@ -757,7 +816,7 @@ st.sidebar.divider()
 
 
 # ============================================================
-# INDIA LOCATION SEARCH
+# LOCATION SEARCH
 # ============================================================
 
 st.sidebar.subheader(
@@ -788,34 +847,31 @@ if location_query.strip():
 
         for item in location_results[:10]:
 
-            city = item.get(
-                "city",
-                "",
-            )
+            parts = [
+                item.get(
+                    "city",
+                    "",
+                ),
 
-            district = item.get(
-                "district",
-                "",
-            )
+                item.get(
+                    "district",
+                    "",
+                ),
 
-            state = item.get(
-                "state",
-                "",
-            )
+                item.get(
+                    "state",
+                    "",
+                ),
 
-            pincode = item.get(
-                "pincode",
-                "",
-            )
+                item.get(
+                    "pincode",
+                    "",
+                ),
+            ]
 
             parts = [
                 value
-                for value in [
-                    city,
-                    district,
-                    state,
-                    pincode,
-                ]
+                for value in parts
                 if value
             ]
 
@@ -859,7 +915,7 @@ menu = st.sidebar.radio(
 
 
 # ============================================================
-# MAIN HEADER
+# HEADER
 # ============================================================
 
 st.title(
@@ -881,9 +937,9 @@ if menu == "🏆 Personalized Recommendation":
         "🏆 Personalized Property Recommendation"
     )
 
-    col1, col2, col3 = st.columns(3)
+    c1, c2, c3 = st.columns(3)
 
-    with col1:
+    with c1:
 
         budget = st.number_input(
             "Maximum Monthly Budget (₹)",
@@ -892,7 +948,7 @@ if menu == "🏆 Personalized Recommendation":
             step=500.0,
         )
 
-    with col2:
+    with c2:
 
         bedrooms = st.number_input(
             "Minimum Bedrooms",
@@ -901,7 +957,7 @@ if menu == "🏆 Personalized Recommendation":
             value=2,
         )
 
-    with col3:
+    with c3:
 
         max_distance = st.number_input(
             "Maximum Distance (km)",
@@ -910,19 +966,13 @@ if menu == "🏆 Personalized Recommendation":
             step=0.5,
         )
 
-    # --------------------------------------------------------
-    # CITY
-    # --------------------------------------------------------
-
     cities = load_city_list()
-
-    city_options = [
-        "Any Location"
-    ] + cities
 
     selected_location = st.selectbox(
         "📍 Preferred Rental City",
-        city_options,
+        [
+            "Any Location"
+        ] + cities,
         key="recommendation_city",
     )
 
@@ -944,25 +994,24 @@ if menu == "🏆 Personalized Recommendation":
     ):
 
         payload = {
-
             "budget":
-                budget,
+                float(budget),
 
             "bedrooms":
-                bedrooms,
+                int(bedrooms),
 
             "preferred_location":
                 preferred_location,
 
             "max_distance_km":
-                max_distance,
+                float(max_distance),
 
             "furnished_required":
-                furnished_required,
+                bool(furnished_required),
         }
 
         with st.spinner(
-            "Analyzing properties..."
+            "Analyzing rental properties..."
         ):
 
             response = api_post(
@@ -1067,9 +1116,7 @@ if menu == "🏆 Personalized Recommendation":
                 if columns:
 
                     st.dataframe(
-                        df[
-                            columns
-                        ],
+                        df[columns],
                         use_container_width=True,
                         hide_index=True,
                     )
@@ -1103,143 +1150,97 @@ elif menu == "⚖️ Compare Properties":
             prop.get("id")
 
         for prop in city_properties
-        if isinstance(
-            prop,
-            dict,
-        )
     }
 
-    if not property_options:
-
-        st.warning(
-            "No properties available."
+    st.caption(
+        (
+            f"✅ {len(city_properties)} properties "
+            f"available in {selected_city}"
         )
+    )
 
-    else:
+    selected = st.multiselect(
+        (
+            f"Select 2–4 properties "
+            f"from {selected_city}"
+        ),
+        list(
+            property_options.keys()
+        ),
+        max_selections=4,
+        key="compare_selection",
+    )
 
-        st.caption(
-            (
-                f"✅ {len(city_properties)} "
-                f"properties available in "
-                f"{selected_city}"
+    selected_ids = [
+        property_options[item]
+        for item in selected
+    ]
+
+    if st.button(
+        "⚖️ Compare Selected Properties",
+        type="primary",
+        use_container_width=True,
+    ):
+
+        if len(selected_ids) < 2:
+
+            st.warning(
+                "Please select at least 2 properties."
             )
-        )
 
-        selected = st.multiselect(
-            (
-                "Select 2–4 properties "
-                f"from {selected_city}"
-            ),
-            list(
-                property_options.keys()
-            ),
-            max_selections=4,
-            key="compare_selection",
-        )
+        else:
 
-        selected_ids = [
-            property_options[
-                item
-            ]
-            for item in selected
-        ]
+            response = api_post(
+                "/compare",
+                selected_ids,
+                timeout=30,
+            )
 
-        if st.button(
-            "⚖️ Compare Selected Properties",
-            type="primary",
-            use_container_width=True,
-        ):
+            if response:
 
-            if len(selected_ids) < 2:
-
-                st.warning(
-                    "Please select at least "
-                    "2 properties."
+                rows = response.get(
+                    "properties",
+                    [],
                 )
 
-            else:
-
-                response = api_post(
-                    "/compare",
-                    selected_ids,
-                    timeout=30,
+                df = pd.DataFrame(
+                    rows
                 )
 
-                if response:
+                if df.empty:
 
-                    rows = response.get(
-                        "properties",
-                        [],
+                    st.warning(
+                        "No comparison data returned."
                     )
 
-                    df = pd.DataFrame(
-                        rows
-                    )
+                else:
 
-                    if df.empty:
-
-                        st.warning(
-                            "No comparison data returned."
-                        )
-
-                    else:
-
-                        columns = [
-                            column
-                            for column in [
-                                "title",
-                                "location",
-                                "rent",
-                                "maintenance",
-                                "transport_cost",
-                                "true_monthly_cost",
-                                "yearly_cost",
-                                "price_per_sqft",
-                                "bedrooms",
-                                "bathrooms",
-                                "area_sqft",
-                                "distance_km",
-                                "deposit",
-                                "furnished",
-                            ]
-                            if column
-                            in df.columns
+                    columns = [
+                        column
+                        for column in [
+                            "title",
+                            "location",
+                            "rent",
+                            "maintenance",
+                            "transport_cost",
+                            "true_monthly_cost",
+                            "yearly_cost",
+                            "price_per_sqft",
+                            "bedrooms",
+                            "bathrooms",
+                            "area_sqft",
+                            "distance_km",
+                            "deposit",
+                            "furnished",
                         ]
+                        if column in df.columns
+                    ]
 
-                        st.dataframe(
-                            df[
-                                columns
-                            ],
-                            use_container_width=True,
-                            hide_index=True,
-                        )
-
-                        if (
-                            "true_monthly_cost"
-                            in df.columns
-                        ):
-
-                            cheapest_idx = (
-                                df[
-                                    "true_monthly_cost"
-                                ]
-                                .astype(float)
-                                .idxmin()
-                            )
-
-                            cheapest = df.loc[
-                                cheapest_idx
-                            ]
-
-                            st.success(
-                                (
-                                    "💰 Lowest true "
-                                    "monthly cost: "
-                                    f"{cheapest.get('title', 'Property')} "
-                                    f"— "
-                                    f"{money(cheapest.get('true_monthly_cost'))}"
-                                )
-                            )
+                    st.dataframe(
+                        df[columns],
+                        use_container_width=True,
+                        hide_index=True,
+                    )
 
 
 # ============================================================
@@ -1270,146 +1271,87 @@ elif menu == "🧮 Affordability Analysis":
             prop.get("id")
 
         for prop in city_properties
-        if isinstance(
-            prop,
-            dict,
-        )
     }
 
-    if not property_options:
+    selected_property = st.selectbox(
+        (
+            f"🏠 Select Property "
+            f"in {selected_city}"
+        ),
+        list(
+            property_options.keys()
+        ),
+        key="affordability_property",
+    )
 
-        st.warning(
-            "No properties available."
-        )
+    property_id = (
+        property_options[
+            selected_property
+        ]
+    )
 
-    else:
+    income = st.number_input(
+        "Monthly Income (₹)",
+        min_value=0.0,
+        value=40000.0,
+        step=1000.0,
+    )
 
-        selected_property = st.selectbox(
+    if st.button(
+        "🧮 Analyze Affordability",
+        type="primary",
+        use_container_width=True,
+    ):
+
+        response = api_get(
             (
-                f"🏠 Select Property "
-                f"in {selected_city}"
+                f"/analysis/affordability/"
+                f"{property_id}"
             ),
-            list(
-                property_options.keys()
-            ),
-            key="affordability_property",
+            params={
+                "income":
+                    float(income)
+            },
+            timeout=30,
         )
 
-        property_id = (
-            property_options[
-                selected_property
-            ]
-        )
+        if response:
 
-        income = st.number_input(
-            "Monthly Income (₹)",
-            min_value=0.0,
-            value=40000.0,
-            step=1000.0,
-        )
+            a, b, c = st.columns(3)
 
-        if st.button(
-            "🧮 Analyze Affordability",
-            type="primary",
-            use_container_width=True,
-        ):
-
-            response = api_get(
-                (
-                    f"/analysis/affordability/"
-                    f"{property_id}"
+            a.metric(
+                "True Monthly Cost",
+                money(
+                    response.get(
+                        "true_monthly_cost"
+                    )
                 ),
-                params={
-                    "income":
-                        income
-                },
-                timeout=30,
             )
 
-            if response:
+            b.metric(
+                "Housing Ratio",
+                (
+                    f"{number(response.get('ratio_percent')):.1f}%"
+                ),
+            )
 
-                st.subheader(
-                    "💰 Affordability Result"
-                )
-
-                a, b, c, d = st.columns(4)
-
-                a.metric(
-                    "Monthly Cost",
-                    money(
-                        response.get(
-                            "true_monthly_cost"
-                        )
-                    ),
-                )
-
-                b.metric(
-                    "Yearly Cost",
-                    money(
-                        response.get(
-                            "yearly_cost"
-                        )
-                    ),
-                )
-
-                c.metric(
-                    "Housing Ratio",
-                    (
-                        f"{number(response.get('ratio_percent')):.1f}%"
-                    ),
-                )
-
-                d.metric(
-                    "Status",
-                    response.get(
-                        "status",
-                        "UNKNOWN",
-                    ),
-                )
-
-                ratio = number(
-                    response.get(
-                        "ratio_percent"
-                    )
-                )
-
-                if ratio <= 30:
-
-                    st.success(
-                        "✅ This property is "
-                        "within a generally comfortable "
-                        "housing-cost range."
-                    )
-
-                elif ratio <= 40:
-
-                    st.warning(
-                        "⚠️ This property may take "
-                        "a significant part of "
-                        "monthly income."
-                    )
-
-                else:
-
-                    st.error(
-                        "🚨 This property may be "
-                        "expensive relative to the "
-                        "entered income."
-                    )
+            c.metric(
+                "Status",
+                response.get(
+                    "status",
+                    "UNKNOWN",
+                ),
+            )
 
 
 # ============================================================
-# 4. COMMUTE CALCULATOR
+# 4. COMMUTE
 # ============================================================
 
 elif menu == "🚆 Commute Calculator":
 
     st.header(
         "🚆 Commute Cost Calculator"
-    )
-
-    st.info(
-        "Enter your commute assumptions."
     )
 
     distance = st.number_input(
@@ -1440,42 +1382,33 @@ elif menu == "🚆 Commute Calculator":
     ):
 
         monthly = (
-            daily_cost
-            * days
+            float(daily_cost)
+            * int(days)
         )
 
-        yearly = (
-            monthly
-            * 12
-        )
+        yearly = monthly * 12
 
         distance_total = (
-            distance
+            float(distance)
             * 2
-            * days
+            * int(days)
         )
 
         a, b, c = st.columns(3)
 
         a.metric(
             "Monthly Cost",
-            money(
-                monthly
-            ),
+            money(monthly),
         )
 
         b.metric(
             "Yearly Cost",
-            money(
-                yearly
-            ),
+            money(yearly),
         )
 
         c.metric(
             "Monthly Distance",
-            (
-                f"{distance_total:,.0f} km"
-            ),
+            f"{distance_total:,.0f} km",
         )
 
 
@@ -1489,11 +1422,6 @@ elif menu == "🚨 Deal Anomaly":
         "🚨 Rental Deal Anomaly Detector"
     )
 
-    st.write(
-        "Detect potentially overpriced, "
-        "underpriced and unusual rental listings."
-    )
-
     if st.button(
         "🚨 Analyze Rental Market",
         type="primary",
@@ -1501,7 +1429,7 @@ elif menu == "🚨 Deal Anomaly":
     ):
 
         with st.spinner(
-            "Running ML anomaly detection..."
+            "Running anomaly detection..."
         ):
 
             response = api_get(
@@ -1531,16 +1459,13 @@ elif menu == "🚨 Deal Anomaly":
                     rows
                 )
 
-                if (
-                    "status"
-                    not in df.columns
-                ):
+                if "status" not in df.columns:
 
                     df["status"] = (
                         "UNKNOWN"
                     )
 
-                normalized_status = (
+                status_series = (
                     df["status"]
                     .astype(str)
                     .str.upper()
@@ -1548,20 +1473,9 @@ elif menu == "🚨 Deal Anomaly":
                 )
 
                 flagged = df[
-                    normalized_status
-                    != (
-                        "WITHIN EXPECTED RANGE"
-                    )
+                    status_series
+                    != "WITHIN EXPECTED RANGE"
                 ]
-
-                good_deals = int(
-                    (
-                        normalized_status
-                        == (
-                            "POTENTIAL GOOD DEAL"
-                        )
-                    ).sum()
-                )
 
                 a, b, c = st.columns(3)
 
@@ -1577,7 +1491,12 @@ elif menu == "🚨 Deal Anomaly":
 
                 c.metric(
                     "Potential Good Deals",
-                    good_deals,
+                    int(
+                        (
+                            status_series
+                            == "POTENTIAL GOOD DEAL"
+                        ).sum()
+                    ),
                 )
 
                 columns = [
@@ -1594,15 +1513,11 @@ elif menu == "🚨 Deal Anomaly":
                     if column in df.columns
                 ]
 
-                if columns:
-
-                    st.dataframe(
-                        df[
-                            columns
-                        ],
-                        use_container_width=True,
-                        hide_index=True,
-                    )
+                st.dataframe(
+                    df[columns],
+                    use_container_width=True,
+                    hide_index=True,
+                )
 
 
 # ============================================================
@@ -1633,167 +1548,156 @@ elif menu == "📝 Viewing Checklist":
             prop.get("id")
 
         for prop in city_properties
-        if isinstance(
-            prop,
-            dict,
-        )
     }
 
-    if not property_options:
+    selected_property = st.selectbox(
+        (
+            f"🏠 Select Property "
+            f"in {selected_city}"
+        ),
+        list(
+            property_options.keys()
+        ),
+        key="checklist_property",
+    )
 
-        st.warning(
-            "No properties available."
-        )
+    property_id = (
+        property_options[
+            selected_property
+        ]
+    )
 
-    else:
+    current = api_get(
+        f"/checklist/{property_id}",
+        timeout=30,
+    )
 
-        selected_property = st.selectbox(
-            (
-                f"🏠 Select Property "
-                f"in {selected_city}"
-            ),
-            list(
-                property_options.keys()
-            ),
-            key="checklist_property",
-        )
+    if not isinstance(
+        current,
+        dict,
+    ):
 
-        property_id = (
-            property_options[
-                selected_property
-            ]
-        )
+        current = {}
 
-        current = api_get(
+    water = st.checkbox(
+        "Water supply checked",
+        value=bool(
+            current.get(
+                "water_supply",
+                False,
+            )
+        ),
+    )
+
+    electricity = st.checkbox(
+        "Electricity meter checked",
+        value=bool(
+            current.get(
+                "electricity_meter",
+                False,
+            )
+        ),
+    )
+
+    mobile = st.checkbox(
+        "Mobile network checked",
+        value=bool(
+            current.get(
+                "mobile_network",
+                False,
+            )
+        ),
+    )
+
+    leakage = st.checkbox(
+        "Leakage checked",
+        value=bool(
+            current.get(
+                "leakage_checked",
+                False,
+            )
+        ),
+    )
+
+    parking = st.checkbox(
+        "Parking checked",
+        value=bool(
+            current.get(
+                "parking_checked",
+                False,
+            )
+        ),
+    )
+
+    security = st.checkbox(
+        "Security checked",
+        value=bool(
+            current.get(
+                "security_checked",
+                False,
+            )
+        ),
+    )
+
+    landlord = st.checkbox(
+        "Landlord verified",
+        value=bool(
+            current.get(
+                "landlord_verified",
+                False,
+            )
+        ),
+    )
+
+    notes = st.text_area(
+        "Viewing Notes",
+        value=current.get(
+            "notes",
+            "",
+        ),
+    )
+
+    if st.button(
+        "💾 Save Checklist",
+        type="primary",
+        use_container_width=True,
+    ):
+
+        response = api_put(
             f"/checklist/{property_id}",
+            {
+                "water_supply":
+                    water,
+
+                "electricity_meter":
+                    electricity,
+
+                "mobile_network":
+                    mobile,
+
+                "leakage_checked":
+                    leakage,
+
+                "parking_checked":
+                    parking,
+
+                "security_checked":
+                    security,
+
+                "landlord_verified":
+                    landlord,
+
+                "notes":
+                    notes,
+            },
             timeout=30,
         )
 
-        if not isinstance(
-            current,
-            dict,
-        ):
-            current = {}
+        if response:
 
-        water = st.checkbox(
-            "Water supply checked",
-            value=bool(
-                current.get(
-                    "water_supply",
-                    False,
-                )
-            ),
-        )
-
-        electricity = st.checkbox(
-            "Electricity meter checked",
-            value=bool(
-                current.get(
-                    "electricity_meter",
-                    False,
-                )
-            ),
-        )
-
-        mobile = st.checkbox(
-            "Mobile network checked",
-            value=bool(
-                current.get(
-                    "mobile_network",
-                    False,
-                )
-            ),
-        )
-
-        leakage = st.checkbox(
-            "Leakage checked",
-            value=bool(
-                current.get(
-                    "leakage_checked",
-                    False,
-                )
-            ),
-        )
-
-        parking = st.checkbox(
-            "Parking checked",
-            value=bool(
-                current.get(
-                    "parking_checked",
-                    False,
-                )
-            ),
-        )
-
-        security = st.checkbox(
-            "Security checked",
-            value=bool(
-                current.get(
-                    "security_checked",
-                    False,
-                )
-            ),
-        )
-
-        landlord = st.checkbox(
-            "Landlord verified",
-            value=bool(
-                current.get(
-                    "landlord_verified",
-                    False,
-                )
-            ),
-        )
-
-        notes = st.text_area(
-            "Viewing Notes",
-            value=current.get(
-                "notes",
-                "",
-            ),
-        )
-
-        if st.button(
-            "💾 Save Checklist",
-            type="primary",
-            use_container_width=True,
-        ):
-
-            response = api_put(
-                f"/checklist/{property_id}",
-                {
-                    "water_supply":
-                        water,
-
-                    "electricity_meter":
-                        electricity,
-
-                    "mobile_network":
-                        mobile,
-
-                    "leakage_checked":
-                        leakage,
-
-                    "parking_checked":
-                        parking,
-
-                    "security_checked":
-                        security,
-
-                    "landlord_verified":
-                        landlord,
-
-                    "notes":
-                        notes,
-                },
-                timeout=30,
+            st.success(
+                "✅ Checklist saved."
             )
-
-            if response:
-
-                st.success(
-                    "✅ Checklist saved."
-                )
 
 
 # ============================================================
@@ -1824,12 +1728,6 @@ elif menu == "🔖 Favorites":
     else:
 
         for prop in favorites:
-
-            if not isinstance(
-                prop,
-                dict,
-            ):
-                continue
 
             with st.container(
                 border=True
@@ -1865,21 +1763,24 @@ elif menu == "🔖 Favorites":
                 if c.button(
                     "Remove",
                     key=(
-                        f"remove_favorite_"
+                        f"remove_"
                         f"{prop.get('id')}"
                     ),
                 ):
 
-                    api_delete(
+                    result = api_delete(
                         (
                             f"/favorites/"
                             f"{prop.get('id')}"
-                        )
+                        ),
+                        timeout=30,
                     )
 
-                    st.cache_data.clear()
+                    if result is not None:
 
-                    st.rerun()
+                        st.cache_data.clear()
+
+                        st.rerun()
 
 
 # ============================================================
@@ -1921,10 +1822,14 @@ elif menu == "📈 Market Analytics":
 
     if response:
 
-        if response.get(
-            "count",
-            0,
-        ) == 0:
+        count = int(
+            response.get(
+                "count",
+                0,
+            )
+        )
+
+        if count == 0:
 
             st.warning(
                 response.get(
@@ -1939,10 +1844,7 @@ elif menu == "📈 Market Analytics":
 
             a.metric(
                 "Properties",
-                response.get(
-                    "count",
-                    0,
-                ),
+                count,
             )
 
             b.metric(
@@ -1978,7 +1880,13 @@ elif menu == "📈 Market Analytics":
                 {},
             )
 
-            if by_location:
+            if (
+                isinstance(
+                    by_location,
+                    dict,
+                )
+                and by_location
+            ):
 
                 st.subheader(
                     "Average Rent by Location"
@@ -2005,7 +1913,13 @@ elif menu == "📈 Market Analytics":
                 {},
             )
 
-            if by_bedrooms:
+            if (
+                isinstance(
+                    by_bedrooms,
+                    dict,
+                )
+                and by_bedrooms
+            ):
 
                 st.subheader(
                     "Average Rent by Bedrooms"
@@ -2029,7 +1943,7 @@ elif menu == "📈 Market Analytics":
 
 
 # ============================================================
-# 9. PROPERTY DETAILS
+# 9. PROPERTY DETAIL ANALYZER
 # ============================================================
 
 elif menu == "🏠 Property Details":
@@ -2056,219 +1970,199 @@ elif menu == "🏠 Property Details":
             prop
 
         for prop in city_properties
-        if isinstance(
-            prop,
-            dict,
-        )
     }
 
-    if not property_options:
+    selected_property = st.selectbox(
+        (
+            f"🏠 Properties in "
+            f"{selected_city}"
+        ),
+        list(
+            property_options.keys()
+        ),
+        key="details_property",
+    )
 
-        st.warning(
-            "No properties available."
+    prop = property_options[
+        selected_property
+    ]
+
+    st.subheader(
+        prop.get(
+            "title",
+            "Rental Property",
         )
+    )
 
-    else:
-
-        selected_property = st.selectbox(
-            (
-                f"🏠 Properties in "
-                f"{selected_city}"
-            ),
-            list(
-                property_options.keys()
-            ),
-            key="details_property",
+    st.caption(
+        prop.get(
+            "location",
+            "Unknown",
         )
+    )
 
-        prop = property_options[
-            selected_property
-        ]
+    a, b, c, d = st.columns(4)
 
-        st.subheader(
-            prop.get(
-                "title",
-                "Rental Property",
-            )
-        )
-
-        st.caption(
-            prop.get(
-                "location",
-                "Unknown",
-            )
-        )
-
-        a, b, c, d = st.columns(4)
-
-        a.metric(
-            "Rent",
-            money(
-                prop.get(
-                    "rent"
-                )
-            ),
-        )
-
-        b.metric(
-            "Area",
-            (
-                f"{number(prop.get('area_sqft')):,.0f} sqft"
-            ),
-        )
-
-        c.metric(
-            "Bedrooms",
-            prop.get(
-                "bedrooms",
-                "N/A",
-            ),
-        )
-
-        d.metric(
-            "Bathrooms",
-            prop.get(
-                "bathrooms",
-                "N/A",
-            ),
-        )
-
-        city_value = prop.get(
-            "city"
-        )
-
-        if not city_value:
-
-            city_value = city_from_location(
-                prop.get(
-                    "location"
-                )
-            )
-
-        st.write(
-            f"**City:** {city_value}"
-        )
-
-        st.write(
-            (
-                f"**District:** "
-                f"{prop.get('district') or 'Not available'}"
-            )
-        )
-
-        st.write(
-            (
-                f"**State:** "
-                f"{prop.get('state') or 'Not available'}"
-            )
-        )
-
-        st.write(
-            (
-                f"**Pincode:** "
-                f"{prop.get('pincode') or 'Not available'}"
-            )
-        )
-
-        st.write(
-            (
-                f"**Property Type:** "
-                f"{prop.get('property_type', 'N/A')}"
-            )
-        )
-
-        st.write(
-            (
-                "**Furnished:** "
-                + (
-                    "Yes"
-                    if prop.get(
-                        "furnished",
-                        False,
-                    )
-                    else "No"
-                )
-            )
-        )
-
-        area = number(
-            prop.get(
-                "area_sqft"
-            )
-        )
-
-        rent = number(
+    a.metric(
+        "Rent",
+        money(
             prop.get(
                 "rent"
             )
-        )
+        ),
+    )
 
-        price_sqft = (
-            rent / area
-            if area > 0
-            else 0
-        )
+    b.metric(
+        "Area",
+        (
+            f"{number(prop.get('area_sqft')):,.0f} sqft"
+        ),
+    )
 
-        st.metric(
-            "Price / sqft",
-            f"₹{price_sqft:.2f}",
-        )
+    c.metric(
+        "Bedrooms",
+        prop.get(
+            "bedrooms",
+            "N/A",
+        ),
+    )
 
-        st.write(
-            (
-                f"**Maintenance:** "
-                f"{money(prop.get('maintenance'))}"
-            )
-        )
+    d.metric(
+        "Bathrooms",
+        prop.get(
+            "bathrooms",
+            "N/A",
+        ),
+    )
 
-        st.write(
-            (
-                f"**Deposit:** "
-                f"{money(prop.get('deposit'))}"
-            )
-        )
-
-        st.write(
-            (
-                f"**Transport Cost:** "
-                f"{money(prop.get('transport_cost'))}"
-            )
-        )
-
-        st.write(
-            "**Amenities:**",
-            prop.get(
-                "amenities",
-                "Not provided",
+    st.write(
+        "**City:**",
+        prop.get(
+            "city",
+            city_from_location(
+                prop.get(
+                    "location"
+                )
             ),
-        )
+        ),
+    )
 
-        property_id = prop.get(
-            "id"
-        )
+    st.write(
+        "**District:**",
+        prop.get(
+            "district"
+        ) or "Not available",
+    )
 
-        if st.button(
-            "🔖 Add to Favorites",
-            key=(
-                f"details_favorite_"
+    st.write(
+        "**State:**",
+        prop.get(
+            "state"
+        ) or "Not available",
+    )
+
+    st.write(
+        "**Pincode:**",
+        prop.get(
+            "pincode"
+        ) or "Not available",
+    )
+
+    st.write(
+        "**Property Type:**",
+        prop.get(
+            "property_type",
+            "N/A",
+        ),
+    )
+
+    st.write(
+        "**Furnished:**",
+        (
+            "Yes"
+            if prop.get(
+                "furnished",
+                False,
+            )
+            else "No"
+        ),
+    )
+
+    area = number(
+        prop.get(
+            "area_sqft"
+        )
+    )
+
+    rent = number(
+        prop.get(
+            "rent"
+        )
+    )
+
+    price_sqft = (
+        rent / area
+        if area > 0
+        else 0
+    )
+
+    st.metric(
+        "Price / sqft",
+        f"₹{price_sqft:.2f}",
+    )
+
+    st.write(
+        "**Maintenance:**",
+        money(
+            prop.get(
+                "maintenance"
+            )
+        ),
+    )
+
+    st.write(
+        "**Deposit:**",
+        money(
+            prop.get(
+                "deposit"
+            )
+        ),
+    )
+
+    st.write(
+        "**Amenities:**",
+        prop.get(
+            "amenities",
+            "Not provided",
+        ),
+    )
+
+    property_id = prop.get(
+        "id"
+    )
+
+    if st.button(
+        "🔖 Add to Favorites",
+        key=(
+            f"details_favorite_"
+            f"{property_id}"
+        ),
+    ):
+
+        response = api_post(
+            (
+                f"/favorites/"
                 f"{property_id}"
             ),
-        ):
+            {},
+            timeout=30,
+        )
 
-            response = api_post(
-                (
-                    f"/favorites/"
-                    f"{property_id}"
-                ),
-                {},
-                timeout=30,
+        if response:
+
+            st.success(
+                "✅ Added to favorites."
             )
-
-            if response:
-
-                st.success(
-                    "✅ Added to favorites."
-                )
 
 
 # ============================================================
@@ -2308,12 +2202,6 @@ elif menu == "📍 Map View":
 
     for prop in map_properties:
 
-        if not isinstance(
-            prop,
-            dict,
-        ):
-            continue
-
         lat = prop.get(
             "latitude"
         )
@@ -2322,10 +2210,8 @@ elif menu == "📍 Map View":
             "longitude"
         )
 
-        if lat is None:
-            continue
+        if lat is None or lon is None:
 
-        if lon is None:
             continue
 
         try:
@@ -2412,7 +2298,9 @@ elif menu == "➕ Add Property":
 
             title = st.text_input(
                 "Property Title",
-                placeholder="2 BHK Apartment",
+                placeholder=(
+                    "2 BHK Apartment"
+                ),
             )
 
             location = st.text_input(
@@ -2443,7 +2331,9 @@ elif menu == "➕ Add Property":
 
             pincode = st.text_input(
                 "Pincode",
-                placeholder="713200",
+                placeholder=(
+                    "713200"
+                ),
             )
 
             property_type = st.selectbox(
@@ -2644,46 +2534,46 @@ elif menu == "➕ Add Property":
                     property_type,
 
                 "bedrooms":
-                    bedrooms,
+                    int(bedrooms),
 
                 "bathrooms":
-                    bathrooms,
+                    int(bathrooms),
 
                 "balconies":
-                    balconies,
+                    int(balconies),
 
                 "area_sqft":
-                    area_sqft,
+                    float(area_sqft),
 
                 "rent":
-                    rent,
+                    float(rent),
 
                 "maintenance":
-                    maintenance,
+                    float(maintenance),
 
                 "electricity":
-                    electricity,
+                    float(electricity),
 
                 "internet":
-                    internet,
+                    float(internet),
 
                 "transport_cost":
-                    transport_cost,
+                    float(transport_cost),
 
                 "deposit":
-                    deposit,
+                    float(deposit),
 
                 "distance_km":
                     0.0,
 
                 "furnished":
-                    furnished,
+                    bool(furnished),
 
                 "amenities":
                     amenities,
 
                 "area_rate":
-                    area_rate,
+                    float(area_rate),
 
                 "latitude":
                     latitude,
@@ -2724,14 +2614,10 @@ elif menu == "🤖 ML Model":
         "using rental-market data."
     )
 
-    with st.spinner(
-        "Loading ML model information..."
-    ):
-
-        response = api_get(
-            "/ml/status",
-            timeout=120,
-        )
+    response = api_get(
+        "/ml/status",
+        timeout=120,
+    )
 
     if response:
 
@@ -2792,21 +2678,6 @@ elif menu == "🤖 ML Model":
             )
         )
 
-        cache_path = response.get(
-            "model_cache"
-        )
-
-        if cache_path:
-
-            st.caption(
-                (
-                    "Model cache: "
-                    f"{cache_path}"
-                )
-            )
-
-        st.divider()
-
         if st.button(
             "🔄 Retrain ML Model",
             type="primary",
@@ -2845,5 +2716,5 @@ st.sidebar.caption(
 )
 
 st.sidebar.caption(
-    "FastAPI + Streamlit + SQLite + ML"
+    "Streamlit + FastAPI + SQLite + ML"
 )

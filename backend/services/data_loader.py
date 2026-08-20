@@ -11,113 +11,105 @@ from backend.database.models import Property
 
 
 # ============================================================
-# PATH CONFIGURATION
+# PATHS
 # ============================================================
 
-BASE_DIR = Path(__file__).resolve().parents[2]
+BASE_DIR = Path(
+    __file__
+).resolve().parents[2]
 
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = (
+    BASE_DIR / "data"
+)
 
 
 # ============================================================
-# DATASET DISCOVERY
+# DEPLOYMENT DATASET
+# ============================================================
+
+PRIMARY_DATASET = (
+    DATA_DIR
+    / "India_Rental_Expanded.csv"
+)
+
+FALLBACK_DATASET = (
+    DATA_DIR
+    / "House_Rent_Dataset.csv"
+)
+
+
+# ============================================================
+# DISCOVER DATASETS
 # ============================================================
 
 def discover_datasets() -> list[Path]:
     """
-    Discover all rental datasets that RentWise should import.
+    Deployment-safe dataset selection.
 
-    Supported:
-        House_Rent_Dataset.csv
-        India_Rental_Expanded.csv
-        Ahmedabad_rent.csv
-        Bangalore_rent.csv
-        Chennai_rent.csv
-        Delhi_rent.csv
-        Hyderabad_rent.csv
-        Kolkata_rent.csv
-        Mumbai_rent.csv
-        Pune_rent.csv
-        Durgapur_rent.csv
-        Asansol_rent.csv
-        etc.
+    Priority:
 
-    Important:
-        Metro_Cities_Rent.csv is intentionally ignored because
-        city-wise files and the expanded dataset are preferred.
+        1. India_Rental_Expanded.csv
+        2. House_Rent_Dataset.csv
+
+    We intentionally DO NOT load every *_rent.csv file
+    during Render startup.
+
+    This prevents very large startup imports.
     """
 
     datasets: list[Path] = []
 
     # --------------------------------------------------------
-    # Main dataset
+    # Primary dataset
     # --------------------------------------------------------
 
-    main_file = (
-        DATA_DIR / "House_Rent_Dataset.csv"
+    if PRIMARY_DATASET.exists():
+
+        datasets.append(
+            PRIMARY_DATASET
+        )
+
+    # --------------------------------------------------------
+    # Fallback dataset
+    # --------------------------------------------------------
+
+    elif FALLBACK_DATASET.exists():
+
+        datasets.append(
+            FALLBACK_DATASET
+        )
+
+    # --------------------------------------------------------
+    # Diagnostics
+    # --------------------------------------------------------
+
+    print(
+        "[RentWise] Deployment datasets:"
     )
 
-    if main_file.exists():
-        datasets.append(main_file)
+    for path in datasets:
 
-    # --------------------------------------------------------
-    # Expanded India-wide rental dataset
-    # --------------------------------------------------------
+        print(
+            f"  - {path.name}"
+        )
 
-    expanded_file = (
-        DATA_DIR / "India_Rental_Expanded.csv"
-    )
+    if not datasets:
 
-    if expanded_file.exists():
-        datasets.append(expanded_file)
-
-    # --------------------------------------------------------
-    # City-wise rental datasets
-    # --------------------------------------------------------
-
-    city_files = sorted(
-        DATA_DIR.glob("*_rent.csv"),
-        key=lambda path: path.name.lower(),
-    )
-
-    for file in city_files:
-
-        if file not in datasets:
-            datasets.append(file)
-
-    # --------------------------------------------------------
-    # Print discovered files
-    # --------------------------------------------------------
-
-    print()
-    print("=" * 70)
-    print("[RentWise] Discovered rental datasets:")
-
-    for file in datasets:
-        print(f"  - {file.name}")
-
-    print("=" * 70)
+        print(
+            "[RentWise] WARNING: "
+            "No deployment dataset found."
+        )
 
     return datasets
 
 
 # ============================================================
-# COLUMN NAME NORMALIZATION
+# NORMALIZE COLUMN NAME
 # ============================================================
 
 def normalize_column_name(
     value: str,
 ) -> str:
-    """
-    Convert different column formats to one normalized form.
-
-    Example:
-        'Furnishing Status'
-        'furnishing_status'
-        'FurnishingStatus'
-
-    all become similar.
-    """
 
     return (
         str(value)
@@ -142,96 +134,75 @@ def find_column(
     df: pd.DataFrame,
     candidates: list[str],
 ) -> Optional[str]:
-    """
-    Find a matching column from candidate aliases.
-    """
 
-    normalized_columns = {
+    normalized = {
         normalize_column_name(column):
-        column
+            column
         for column in df.columns
     }
 
-    # --------------------------------------------------------
-    # Exact normalized match
-    # --------------------------------------------------------
-
+    # Exact
     for candidate in candidates:
 
         key = normalize_column_name(
             candidate
         )
 
-        if key in normalized_columns:
+        if key in normalized:
 
-            return normalized_columns[key]
+            return normalized[
+                key
+            ]
 
-    # --------------------------------------------------------
-    # Partial match fallback
-    # --------------------------------------------------------
-
+    # Partial
     for candidate in candidates:
 
-        candidate_key = normalize_column_name(
+        key = normalize_column_name(
             candidate
         )
 
-        for normalized_key, original_column in (
-            normalized_columns.items()
+        for normalized_key, original in (
+            normalized.items()
         ):
 
             if (
-                candidate_key in normalized_key
-                or normalized_key in candidate_key
+                key in normalized_key
+                or normalized_key in key
             ):
 
-                return original_column
+                return original
 
     return None
 
 
 # ============================================================
-# CITY FROM FILENAME
+# CITY FROM FILE NAME
 # ============================================================
 
 def city_from_filename(
-    file_path: Path,
+    path: Path,
 ) -> Optional[str]:
-    """
-    Examples:
 
-        Ahmedabad_rent.csv
-            -> Ahmedabad
+    stem = path.stem
 
-        New_Delhi_rent.csv
-            -> New Delhi
+    if not stem.lower().endswith(
+        "_rent"
+    ):
 
-        Durgapur_rent.csv
-            -> Durgapur
+        return None
 
-        Asansol_rent.csv
-            -> Asansol
-    """
+    city = stem[
+        :-len("_rent")
+    ]
 
-    stem = file_path.stem
+    city = (
+        city
+        .replace("_", " ")
+        .replace("-", " ")
+        .strip()
+    )
 
-    if stem.lower().endswith("_rent"):
-
-        city = stem[
-            :-len("_rent")
-        ]
-
-        city = (
-            city
-            .replace("_", " ")
-            .replace("-", " ")
-            .strip()
-        )
-
-        if city:
-            return city
-
-    return None
+    return city or None
 
 
 # ============================================================
@@ -240,18 +211,22 @@ def city_from_filename(
 
 def clean_text(
     value,
-    default: str = "Unknown",
-) -> str:
+    default="Unknown",
+):
 
     if pd.isna(value):
+
         return default
 
-    text = str(value).strip()
+    value = str(
+        value
+    ).strip()
 
-    if not text:
-        return default
-
-    return text
+    return (
+        value
+        if value
+        else default
+    )
 
 
 # ============================================================
@@ -260,18 +235,18 @@ def clean_text(
 
 def clean_number(
     value,
-    default: float = 0.0,
-) -> float:
+    default=0.0,
+):
 
     if pd.isna(value):
+
         return default
 
     try:
 
-        text = str(value).strip()
-
         text = (
-            text
+            str(value)
+            .strip()
             .replace(",", "")
             .replace("₹", "")
             .replace("Rs.", "")
@@ -285,6 +260,7 @@ def clean_number(
         )
 
         if not match:
+
             return default
 
         return float(
@@ -292,6 +268,7 @@ def clean_number(
         )
 
     except Exception:
+
         return default
 
 
@@ -301,15 +278,18 @@ def clean_number(
 
 def clean_int(
     value,
-    default: int = 1,
-) -> int:
+    default=1,
+):
 
     if pd.isna(value):
+
         return default
 
     try:
 
-        text = str(value).strip()
+        text = str(
+            value
+        ).strip()
 
         match = re.search(
             r"\d+(?:\.\d+)?",
@@ -317,6 +297,7 @@ def clean_int(
         )
 
         if not match:
+
             return default
 
         return max(
@@ -329,18 +310,20 @@ def clean_int(
         )
 
     except Exception:
+
         return default
 
 
 # ============================================================
-# CLEAN FURNISHED
+# CLEAN FURNISHING
 # ============================================================
 
 def clean_furnished(
     value,
-) -> bool:
+):
 
     if pd.isna(value):
+
         return False
 
     text = (
@@ -350,19 +333,26 @@ def clean_furnished(
     )
 
     if "unfurnished" in text:
+
         return False
 
-    if "semi" in text:
-        return True
+    if (
+        "furnished" in text
+        or "semi" in text
+        or text in (
+            "yes",
+            "true",
+            "1",
+        )
+    ):
 
-    if "furnished" in text:
         return True
 
     return False
 
 
 # ============================================================
-# NORMALIZE ONE DATASET
+# NORMALIZE DATASET
 # ============================================================
 
 def normalize_dataset(
@@ -372,15 +362,10 @@ def normalize_dataset(
 
     source_name = source_path.name
 
-    print()
-    print("=" * 70)
     print(
-        f"[RentWise] Reading: {source_name}"
+        f"[RentWise] Reading: "
+        f"{source_name}"
     )
-
-    # --------------------------------------------------------
-    # Clean dataframe
-    # --------------------------------------------------------
 
     df = df.copy()
 
@@ -399,9 +384,9 @@ def normalize_dataset(
         list(df.columns)
     )
 
-    # --------------------------------------------------------
-    # Find columns
-    # --------------------------------------------------------
+    # ========================================================
+    # FIND COLUMNS
+    # ========================================================
 
     city_col = find_column(
         df,
@@ -422,8 +407,6 @@ def normalize_dataset(
             "location",
             "address",
             "society",
-            "neighborhood",
-            "neighbourhood",
         ],
     )
 
@@ -435,8 +418,6 @@ def normalize_dataset(
             "monthly_rent",
             "rent price",
             "rent_price",
-            "rental price",
-            "rental_price",
             "price",
         ],
     )
@@ -451,11 +432,6 @@ def normalize_dataset(
             "areasqft",
             "carpet area",
             "carpet_area",
-            "carpetarea",
-            "super area",
-            "super_area",
-            "total area",
-            "total_area",
         ],
     )
 
@@ -467,8 +443,6 @@ def normalize_dataset(
             "beds",
             "bedroom",
             "bedrooms",
-            "no of bedrooms",
-            "number of bedrooms",
         ],
     )
 
@@ -479,7 +453,6 @@ def normalize_dataset(
             "baths",
             "bathroom",
             "bathrooms",
-            "no of bathrooms",
         ],
     )
 
@@ -488,7 +461,6 @@ def normalize_dataset(
         [
             "balcony",
             "balconies",
-            "no of balconies",
         ],
     )
 
@@ -498,9 +470,7 @@ def normalize_dataset(
             "furnishing",
             "furnishing status",
             "furnishing_status",
-            "furnishingstatus",
             "furnished",
-            "furnished status",
         ],
     )
 
@@ -512,7 +482,6 @@ def normalize_dataset(
             "propertytype",
             "house type",
             "house_type",
-            "housetype",
             "type",
         ],
     )
@@ -522,94 +491,59 @@ def normalize_dataset(
         [
             "area rate",
             "area_rate",
-            "arearate",
             "price per sqft",
             "price_per_sqft",
-            "pricepersqft",
-            "rate per sqft",
-            "rate_per_sqft",
         ],
     )
-
-    # --------------------------------------------------------
-    # City from filename
-    # --------------------------------------------------------
 
     filename_city = city_from_filename(
         source_path
     )
 
-    # --------------------------------------------------------
-    # Diagnostics
-    # --------------------------------------------------------
-
-    print(
-        "[RentWise] Detected columns:"
-    )
-
-    print(
-        f"  city       = {city_col}"
-    )
-
-    print(
-        f"  locality   = {locality_col}"
-    )
-
-    print(
-        f"  rent       = {rent_col}"
-    )
-
-    print(
-        f"  area       = {area_col}"
-    )
-
-    print(
-        f"  bedrooms   = {bedroom_col}"
-    )
-
-    print(
-        f"  bathrooms  = {bathroom_col}"
-    )
-
-    print(
-        f"  furnishing = {furnishing_col}"
-    )
-
-    print(
-        f"  city_file  = {filename_city}"
-    )
-
-    # --------------------------------------------------------
-    # Required fields
-    # --------------------------------------------------------
+    # ========================================================
+    # VALIDATION
+    # ========================================================
 
     missing = []
 
     if rent_col is None:
-        missing.append("rent")
+
+        missing.append(
+            "rent"
+        )
 
     if area_col is None:
-        missing.append("area")
+
+        missing.append(
+            "area"
+        )
 
     if bedroom_col is None:
-        missing.append("bedrooms/BHK")
+
+        missing.append(
+            "bedrooms/BHK"
+        )
 
     if (
         city_col is None
         and filename_city is None
     ):
-        missing.append("city")
+
+        missing.append(
+            "city"
+        )
 
     if missing:
 
         raise ValueError(
-            "Dataset "
-            f"'{source_name}' missing required "
-            f"fields: {missing}"
+            (
+                f"Dataset '{source_name}' "
+                f"missing fields: {missing}"
+            )
         )
 
     # ========================================================
-    # CREATE NORMALIZED DATAFRAME
+    # NORMALIZED FRAME
     # ========================================================
 
     result = pd.DataFrame(
@@ -624,14 +558,16 @@ def normalize_dataset(
 
         result["city"] = (
             df[city_col]
-            .apply(clean_text)
+            .apply(
+                clean_text
+            )
         )
 
     else:
 
-        # Critical fallback:
-        # Ahmedabad_rent.csv -> Ahmedabad
-        result["city"] = filename_city
+        result["city"] = (
+            filename_city
+        )
 
     # --------------------------------------------------------
     # LOCALITY
@@ -659,7 +595,9 @@ def normalize_dataset(
 
     result["rent"] = (
         df[rent_col]
-        .apply(clean_number)
+        .apply(
+            clean_number
+        )
     )
 
     # --------------------------------------------------------
@@ -668,7 +606,9 @@ def normalize_dataset(
 
     result["area_sqft"] = (
         df[area_col]
-        .apply(clean_number)
+        .apply(
+            clean_number
+        )
     )
 
     # --------------------------------------------------------
@@ -764,12 +704,14 @@ def normalize_dataset(
 
         result["area_rate"] = (
             df[area_rate_col]
-            .apply(clean_number)
+            .apply(
+                clean_number
+            )
         )
 
     else:
 
-        denominator = (
+        safe_area = (
             result["area_sqft"]
             .replace(
                 0,
@@ -779,36 +721,31 @@ def normalize_dataset(
 
         result["area_rate"] = (
             result["rent"]
-            / denominator
+            / safe_area
         ).fillna(0)
 
     # ========================================================
-    # LOCATION
+    # LOCATION / TITLE
     # ========================================================
 
     result["location"] = (
-        result["locality"]
+        result["locality"].astype(str)
         + ", "
-        + result["city"]
+        + result["city"].astype(str)
     )
-
-    # ========================================================
-    # TITLE
-    # ========================================================
 
     result["title"] = (
-        result["bedrooms"]
-        .astype(str)
+        result["bedrooms"].astype(str)
         + " BHK "
-        + result["property_type"]
+        + result["property_type"].astype(str)
         + " - "
-        + result["locality"]
+        + result["locality"].astype(str)
         + ", "
-        + result["city"]
+        + result["city"].astype(str)
     )
 
     # ========================================================
-    # DEFAULT FIELDS
+    # OPTIONAL FIELDS
     # ========================================================
 
     result["maintenance"] = 0.0
@@ -825,12 +762,12 @@ def normalize_dataset(
 
     result["amenities"] = ""
 
-    # We intentionally DO NOT invent map coordinates.
     result["latitude"] = None
+
     result["longitude"] = None
 
     # ========================================================
-    # BASIC VALIDATION
+    # FILTER INVALID
     # ========================================================
 
     result = result[
@@ -841,70 +778,16 @@ def normalize_dataset(
         (result["bedrooms"] > 0)
     ].copy()
 
-    # --------------------------------------------------------
-    # Remove extreme area values
-    # --------------------------------------------------------
-
-    if len(result) > 20:
-
-        area_low = (
-            result["area_sqft"]
-            .quantile(0.01)
-        )
-
-        area_high = (
-            result["area_sqft"]
-            .quantile(0.99)
-        )
-
-        result = result[
-            (result["area_sqft"] >= area_low)
-            &
-            (result["area_sqft"] <= area_high)
-        ]
-
-    # --------------------------------------------------------
-    # Remove extreme rents
-    # --------------------------------------------------------
-
-    if len(result) > 20:
-
-        rent_low = (
-            result["rent"]
-            .quantile(0.01)
-        )
-
-        rent_high = (
-            result["rent"]
-            .quantile(0.99)
-        )
-
-        result = result[
-            (result["rent"] >= rent_low)
-            &
-            (result["rent"] <= rent_high)
-        ]
-
     # ========================================================
-    # FINAL CLEAN
+    # DEDUPLICATE
     # ========================================================
 
     result = (
         result
-        .replace(
-            [float("inf"), float("-inf")],
-            pd.NA,
-        )
-        .dropna(
-            subset=[
-                "rent",
-                "area_sqft",
-                "bedrooms",
-                "city",
-            ]
-        )
         .drop_duplicates()
-        .reset_index(drop=True)
+        .reset_index(
+            drop=True
+        )
     )
 
     print(
@@ -916,37 +799,34 @@ def normalize_dataset(
 
 
 # ============================================================
-# LOAD ALL RENTAL DATASETS
+# LOAD ALL DEPLOYMENT DATA
 # ============================================================
 
-def load_all_rental_data() -> pd.DataFrame:
+def load_all_rental_data():
 
-    datasets = discover_datasets()
+    datasets = (
+        discover_datasets()
+    )
 
     if not datasets:
 
         raise FileNotFoundError(
-            "No rental CSV files found in data/."
+            (
+                "No deployment rental dataset "
+                f"found in {DATA_DIR}"
+            )
         )
 
-    frames: list[pd.DataFrame] = []
+    frames = []
 
     for dataset_path in datasets:
 
         try:
 
-            # ------------------------------------------------
-            # Read
-            # ------------------------------------------------
-
             raw_df = pd.read_csv(
                 dataset_path,
                 low_memory=False,
             )
-
-            # ------------------------------------------------
-            # Normalize
-            # ------------------------------------------------
 
             normalized = (
                 normalize_dataset(
@@ -963,33 +843,24 @@ def load_all_rental_data() -> pd.DataFrame:
 
         except Exception as exc:
 
-            print()
-
             print(
-                f"[RentWise] Skipping "
-                f"{dataset_path.name}: {exc}"
+                (
+                    f"[RentWise] Failed to load "
+                    f"{dataset_path.name}: "
+                    f"{exc}"
+                )
             )
-
-            continue
 
     if not frames:
 
         raise ValueError(
-            "No rental datasets could be loaded."
+            "No valid rental data could be loaded."
         )
-
-    # ========================================================
-    # COMBINE
-    # ========================================================
 
     combined = pd.concat(
         frames,
         ignore_index=True,
     )
-
-    # ========================================================
-    # DEDUPLICATION
-    # ========================================================
 
     combined = (
         combined
@@ -1001,48 +872,49 @@ def load_all_rental_data() -> pd.DataFrame:
                 "city",
             ]
         )
-        .reset_index(drop=True)
+        .reset_index(
+            drop=True
+        )
     )
 
-    # ========================================================
-    # FINAL CITY SUMMARY
-    # ========================================================
-
     cities = sorted(
-        combined["city"]
-        .dropna()
-        .astype(str)
-        .str.strip()
-        .unique()
-        .tolist(),
-        key=lambda x:
-            x.lower(),
+        {
+            str(city).strip()
+            for city in (
+                combined["city"]
+                .dropna()
+                .tolist()
+            )
+            if str(city).strip()
+        },
+        key=lambda value:
+            value.lower(),
     )
 
     print()
-    print("=" * 70)
     print(
         "[RentWise] FINAL DATASET SUMMARY"
     )
+
     print(
-        f"Total properties: {len(combined)}"
+        f"Total properties: "
+        f"{len(combined)}"
     )
+
     print(
-        f"Total cities: {len(cities)}"
+        f"Total cities: "
+        f"{len(cities)}"
     )
-    print(
-        "Cities:"
-    )
+
     print(
         cities
     )
-    print("=" * 70)
 
     return combined
 
 
 # ============================================================
-# IMPORT DATASET INTO SQLITE
+# DATABASE IMPORT
 # ============================================================
 
 def import_dataset_if_needed():
@@ -1051,14 +923,15 @@ def import_dataset_if_needed():
 
     try:
 
-        # ----------------------------------------------------
-        # Existing database check
-        # ----------------------------------------------------
-
         existing_count = (
-            db.query(Property)
-            .count()
+            db.query(
+                Property
+            ).count()
         )
+
+        # ----------------------------------------------------
+        # Existing database
+        # ----------------------------------------------------
 
         if existing_count > 0:
 
@@ -1067,7 +940,6 @@ def import_dataset_if_needed():
                 f"{existing_count} properties."
             )
 
-            # Show stored cities
             stored_cities = sorted(
                 {
                     str(row[0]).strip()
@@ -1082,10 +954,9 @@ def import_dataset_if_needed():
                         .all()
                     )
                     if row[0]
-                    and str(row[0]).strip()
                 },
-                key=lambda x:
-                    x.lower(),
+                key=lambda value:
+                    value.lower(),
             )
 
             print(
@@ -1099,7 +970,7 @@ def import_dataset_if_needed():
             return
 
         # ----------------------------------------------------
-        # Load datasets
+        # Load data
         # ----------------------------------------------------
 
         combined = (
@@ -1109,10 +980,12 @@ def import_dataset_if_needed():
         records = []
 
         # ----------------------------------------------------
-        # Convert dataframe to ORM records
+        # Convert to ORM
         # ----------------------------------------------------
 
-        for _, row in combined.iterrows():
+        for _, row in (
+            combined.iterrows()
+        ):
 
             records.append(
                 Property(
@@ -1174,47 +1047,17 @@ def import_dataset_if_needed():
                         row["rent"]
                     ),
 
-                    maintenance=float(
-                        row.get(
-                            "maintenance",
-                            0,
-                        )
-                    ),
+                    maintenance=0.0,
 
-                    electricity=float(
-                        row.get(
-                            "electricity",
-                            0,
-                        )
-                    ),
+                    electricity=0.0,
 
-                    internet=float(
-                        row.get(
-                            "internet",
-                            0,
-                        )
-                    ),
+                    internet=0.0,
 
-                    transport_cost=float(
-                        row.get(
-                            "transport_cost",
-                            0,
-                        )
-                    ),
+                    transport_cost=0.0,
 
-                    deposit=float(
-                        row.get(
-                            "deposit",
-                            0,
-                        )
-                    ),
+                    deposit=0.0,
 
-                    distance_km=float(
-                        row.get(
-                            "distance_km",
-                            0,
-                        )
-                    ),
+                    distance_km=0.0,
 
                     latitude=None,
 
@@ -1226,16 +1069,19 @@ def import_dataset_if_needed():
         # Bulk insert
         # ----------------------------------------------------
 
+        print(
+            "[RentWise] Inserting "
+            f"{len(records)} properties..."
+        )
+
         db.bulk_save_objects(
             records
         )
 
         db.commit()
 
-        print()
         print(
-            "[RentWise] Successfully imported "
-            f"{len(records)} properties."
+            "[RentWise] Dataset import complete."
         )
 
     except Exception:
