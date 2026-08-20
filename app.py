@@ -1,27 +1,41 @@
 from __future__ import annotations
 
+<<<<<<< HEAD
 import math
 import os
 from typing import Any
+=======
+from contextlib import asynccontextmanager
+>>>>>>> 324bad0e063b9384c083f707f1f2ae235773494f
 
-import pandas as pd
-import requests
-import streamlit as st
+from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.orm import Session
 
+from backend.database.database import (
+    get_db,
+    init_db,
+)
 
-# ============================================================
-# PAGE CONFIG
-# ============================================================
+from backend.routes import (
+    analysis,
+    features,
+    ml,
+    properties,
+    recommendations,
+)
 
-st.set_page_config(
-    page_title="RentWise AI",
-    page_icon="🏠",
-    layout="wide",
-    initial_sidebar_state="expanded",
+from backend.services.data_loader import (
+    import_dataset_if_needed,
+)
+
+from backend.services.location_service import (
+    search_location,
 )
 
 
 # ============================================================
+<<<<<<< HEAD
 # API CONFIGURATION
 # ============================================================
 
@@ -129,16 +143,35 @@ def api_get(
     timeout: int = 30,
 ):
 
+=======
+# LIFESPAN
+# ============================================================
+
+@asynccontextmanager
+async def lifespan(
+    app: FastAPI,
+):
+    """
+    FastAPI startup/shutdown lifecycle.
+
+    Database and dataset initialization happen here,
+    not while importing backend.main.
+    """
+
+    print(
+        "[RentWise] Starting backend..."
+    )
+
+>>>>>>> 324bad0e063b9384c083f707f1f2ae235773494f
     try:
 
-        response = requests.get(
-            f"{API_BASE}{endpoint}",
-            params=params,
-            timeout=timeout,
+        print(
+            "[RentWise] Initializing database..."
         )
 
-        response.raise_for_status()
+        init_db()
 
+<<<<<<< HEAD
         return response.json()
 
     except requests.exceptions.ConnectionError:
@@ -164,19 +197,47 @@ def api_get(
             f"FastAPI error:\n{detail}"
         )
 
-    except Exception as exc:
-
-        st.error(
-            f"Unexpected API error:\n{exc}"
+=======
+        print(
+            "[RentWise] Importing/checking rental data..."
         )
 
+        import_dataset_if_needed()
+
+        print(
+            "[RentWise] Backend initialization complete."
+        )
+
+>>>>>>> 324bad0e063b9384c083f707f1f2ae235773494f
+    except Exception as exc:
+
+        print(
+            "[RentWise] Startup initialization error:"
+        )
+
+<<<<<<< HEAD
     return None
+=======
+        print(
+            repr(exc)
+        )
+
+        # Do not silently hide startup errors.
+        raise
+
+    yield
+
+    print(
+        "[RentWise] Backend shutting down."
+    )
+>>>>>>> 324bad0e063b9384c083f707f1f2ae235773494f
 
 
 # ============================================================
-# API POST
+# FASTAPI APP
 # ============================================================
 
+<<<<<<< HEAD
 def api_post(
     endpoint: str,
     payload: Any,
@@ -450,13 +511,20 @@ def normalize_properties(
 @st.cache_data(
     ttl=60,
     show_spinner=False,
+=======
+app = FastAPI(
+    title="RentWise AI API",
+    description=(
+        "AI-powered rental property decision "
+        "assistant with recommendations, "
+        "market analytics and ML."
+    ),
+    version="7.1.0",
+    lifespan=lifespan,
+>>>>>>> 324bad0e063b9384c083f707f1f2ae235773494f
 )
-def load_properties(
-    limit: int = 150,
-    offset: int = 0,
-    city: str | None = None,
-):
 
+<<<<<<< HEAD
     params: dict[str, Any] = {
         "limit": int(limit),
         "offset": int(offset),
@@ -600,7 +668,100 @@ def load_city_properties(
     show_spinner=False,
 )
 def search_locations(
+=======
+
+# ============================================================
+# CORS
+# ============================================================
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# ============================================================
+# ROUTERS
+# ============================================================
+
+app.include_router(
+    properties.router
+)
+
+app.include_router(
+    analysis.router
+)
+
+app.include_router(
+    recommendations.router
+)
+
+app.include_router(
+    features.router
+)
+
+app.include_router(
+    ml.router
+)
+
+
+# ============================================================
+# ROOT
+# ============================================================
+
+@app.get("/")
+def root():
+
+    return {
+        "message":
+            "Welcome to RentWise AI",
+
+        "docs":
+            "/docs",
+
+        "health":
+            "/health",
+
+        "version":
+            "7.1.0",
+    }
+
+
+# ============================================================
+# HEALTH
+# ============================================================
+
+@app.get("/health")
+def health():
+
+    return {
+        "status":
+            "healthy",
+
+        "service":
+            "rentwise-api",
+
+        "database":
+            "sqlite",
+
+        "version":
+            "7.1.0",
+    }
+
+
+# ============================================================
+# LOCATION SEARCH
+# ============================================================
+
+@app.get("/locations/search")
+def location_search(
+>>>>>>> 324bad0e063b9384c083f707f1f2ae235773494f
     query: str,
+    limit: int = 20,
+    db: Session = Depends(get_db),
 ):
 
     query = str(
@@ -608,13 +769,15 @@ def search_locations(
     ).strip()
 
     if not query:
+<<<<<<< HEAD
 
         return []
+=======
+>>>>>>> 324bad0e063b9384c083f707f1f2ae235773494f
 
-    response = api_get(
-        "/locations/search",
-        params={
+        return {
             "query":
+<<<<<<< HEAD
                 query,
 
             "limit":
@@ -1130,18 +1293,39 @@ elif menu == "⚖️ Compare Properties":
 
     st.header(
         "⚖️ Compare Properties"
+=======
+                "",
+
+            "count":
+                0,
+
+            "results":
+                [],
+        }
+
+    safe_limit = max(
+        1,
+        min(
+            int(limit),
+            100,
+        ),
+>>>>>>> 324bad0e063b9384c083f707f1f2ae235773494f
     )
 
-    selected_city, city_properties = (
-        city_property_selector(
-            "compare"
-        )
+    results = search_location(
+        db=db,
+        query=query,
+        limit=safe_limit,
     )
 
-    if not city_properties:
+    return {
+        "query":
+            query,
 
-        st.stop()
+        "count":
+            len(results),
 
+<<<<<<< HEAD
     property_options = {
         (
             f"{prop.get('title', 'Property')} "
@@ -2718,3 +2902,8 @@ st.sidebar.caption(
 st.sidebar.caption(
     "Streamlit + FastAPI + SQLite + ML"
 )
+=======
+        "results":
+            results,
+    }
+>>>>>>> 324bad0e063b9384c083f707f1f2ae235773494f
