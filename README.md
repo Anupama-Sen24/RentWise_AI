@@ -1,37 +1,50 @@
-# RentWise AI v3
+# RentWise AI v7.2 (React + FastAPI)
 
-Single-folder Streamlit + FastAPI rental decision assistant.
+AI-powered rental decision intelligence platform built with a modern **React (HTML/CSS/JS + Vite)** frontend and **FastAPI** backend.
 
-## Included features
-- Personalized recommendation
-- Compare properties
-- Affordability analysis
-- Commute cost calculator
-- Price-per-sqft analysis
-- ML-backed rental deal anomaly detection
-- Viewing checklist
-- Favorites
-- Market analytics
-- Property detail analyzer
-- Map view
-- Add property
-- **ML fair-rent prediction (Random Forest)"
-- **ML anomaly detection (Isolation Forest)**
-- FastAPI Swagger docs
-- SQLite persistence
+## 🚀 Features & Modules
+- 🏆 **Personalized Recommendation Engine**: Multi-criteria weighted ranking (Rent, Sqft, Commute, Deposit, BHK).
+- ⚖️ **Property Comparison Matrix**: Side-by-side comparison of up to 4 rental listings.
+- 🧮 **Affordability Analysis**: Gross salary ratio gauge & financial health verdict (Comfortable / Moderate / Stretched).
+- 🚆 **Commute Expense Calculator**: Travel distance vs. rent cost trade-off analysis across transit modes.
+- 🚨 **AI Deal & Anomaly Detection**: Isolation Forest machine learning model scanning for hidden deals & overpriced listings.
+- 📝 **Physical Viewing Checklist**: 7-point inspection verification framework saved directly to SQLite database.
+- 🔖 **Favorites**: Bookmarked listings for quick access.
+- 📈 **Market Analytics**: Interactive Chart.js graphs for city benchmarks, median rent, and sqft trends.
+- 🏠 **Property Explorer**: Search, filter, inspect, add, and manage property listings.
+- 📍 **Geographic Map View**: Leaflet / OpenStreetMap interactive markers with price badges and popups.
+- ➕ **Add Listing**: Instant listing creation with live database persistence.
+- 🤖 **ML Model Center**: Random Forest fair rent predictor & retraining trigger.
 
-## Run on Windows
+## 🛠️ Stack & Architecture
+- **Frontend**: React 18, Vite, Vanilla CSS Design System (Glassmorphism / Dark Mode), Lucide Icons, Chart.js, Leaflet OpenStreetMap.
+- **Backend**: FastAPI, SQLAlchemy ORM, SQLite database, Scikit-learn (Random Forest & Isolation Forest ML models).
+
+## 🏃 Running the Application on Windows
+
+### Option 1: Quick Launch Script (Recommended)
+Double-click `run_app.bat` or run in PowerShell:
 ```powershell
-python -m venv venv
-venv\\Scripts\\activate
-pip install -r requirements.txt
-streamlit run app.py
+.\run_app.bat
 ```
+This automatically starts both the FastAPI backend on `http://127.0.0.1:8000` and the React frontend on `http://localhost:5173`.
 
-Only `streamlit run app.py` is needed. The app automatically starts FastAPI on `http://127.0.0.1:8000`.
+### Option 2: Manual Terminal Setup
 
-Streamlit UI: `http://localhost:8501`
-Swagger: `http://127.0.0.1:8000/docs`
+1. **Start FastAPI Backend**:
+   ```powershell
+   python -m venv venv
+   venv\Scripts\activate
+   pip install -r requirements.txt
+   uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
+   ```
 
-## ML note
-The repository contains a small demo dataset, so the ML training frame is expanded synthetically at runtime to make a teachable working model. For a production system, replace this with a sufficiently large, location-specific rental dataset and retrain/evaluate the models properly.
+2. **Start React Frontend**:
+   ```powershell
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+- **React App**: [http://localhost:5173](http://localhost:5173)
+- **FastAPI Docs**: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)

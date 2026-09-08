@@ -378,11 +378,13 @@ def market_analytics(
     "/anomaly-analysis"
 )
 def anomaly_analysis(
+    limit: int = 500,
     db: Session = Depends(get_db),
 ):
 
     properties = (
         db.query(Property)
+        .limit(limit)
         .all()
     )
 
